@@ -1982,6 +1982,9 @@ enum BitPerfectReasonMessage {
 
   /// the output can play untouched, nothing plays yet.
   ready,
+
+  /// no bit-perfect, android's mixer still plays at the track's own rate.
+  nativeRate,
   disabled,
   unsupportedAndroid,
   noDevice,
@@ -1990,6 +1993,7 @@ enum BitPerfectReasonMessage {
   static BitPerfectReasonMessage fromName(String name) => switch (name) {
         'active' => active,
         'ready' => ready,
+        'native_rate' => nativeRate,
         'unsupported_android' => unsupportedAndroid,
         'no_device' => noDevice,
         'unsupported_format' => unsupportedFormat,

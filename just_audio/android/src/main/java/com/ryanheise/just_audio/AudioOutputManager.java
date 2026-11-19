@@ -33,11 +33,13 @@ import java.util.Set;
 /// Output device selection and bit-perfect USB playback, shared by every player: Android 14's bit-perfect mixer, or
 /// any Android through [UsbDirectManager] driving the dac itself. A bit-perfect stream is only ever written as
 /// integer PCM, so any integer output config reaching [#prepareOutput] belongs to the bit-perfect path.
+/// tracks the bit-perfect mixer can't take still get android's mixer opened at their own rate on usb outputs.
 @UnstableApi
 final class AudioOutputManager {
 
   private static final String REASON_ACTIVE = "active";
   private static final String REASON_READY = "ready";
+  private static final String REASON_NATIVE_RATE = "native_rate";
   private static final String REASON_DISABLED = "disabled";
   private static final String REASON_UNSUPPORTED_ANDROID = "unsupported_android";
   private static final String REASON_NO_DEVICE = "no_device";
@@ -69,8 +71,8 @@ final class AudioOutputManager {
   private volatile boolean bitPerfectEnabled;
   @Nullable private volatile AudioDeviceInfo preferredDevice;
 
-  private final Map<Integer, List<BitPerfectFormat>> bitPerfectFormatsCache = new HashMap<>();
-  @Nullable private BitPerfectFormat appliedFormat;
+  private final Map<Integer, DeviceMixerFormats> mixerFormatsCache = new HashMap<>();
+  @Nullable private MixerFormat appliedFormat;
   @Nullable private AudioDeviceInfo appliedDevice;
   @Nullable private android.media.AudioAttributes appliedAudioAttributes;
   private Map<String, Object> status = statusOf(REASON_DISABLED, null, 0, 0);
@@ -215,7 +217,7 @@ final class AudioOutputManager {
       map.put("isRouted", routed != null && routed.getId() == device.getId());
       int maxSampleRate = 0;
       int maxBitDepth = 0;
-      for (BitPerfectFormat format : getBitPerfectFormats(device)) {
+      for (MixerFormat format : getMixerFormats(device).bitPerfect) {
         maxSampleRate = Math.max(maxSampleRate, format.sampleRate);
         maxBitDepth = Math.max(maxBitDepth, bitDepthOf(format.encoding));
       }
@@ -274,7 +276,7 @@ final class AudioOutputManager {
     if (Build.VERSION.SDK_INT < 34) return C.ENCODING_INVALID;
     @Nullable final AudioDeviceInfo device = getTargetDevice();
     if (device == null) return C.ENCODING_INVALID;
-    final List<BitPerfectFormat> formats = getBitPerfectFormats(device);
+    final List<MixerFormat> formats = getMixerFormats(device).bitPerfect;
     if (formats.isEmpty()) return C.ENCODING_INVALID;
     final int channelMask = Util.getAudioTrackChannelConfig(format.channelCount);
     for (int encoding : losslessEncodingsFor(format.pcmEncoding)) {
@@ -311,42 +313,54 @@ final class AudioOutputManager {
   /// Called on the playback thread right before an output is created for `config`.
   void prepareOutput(OutputConfig config) {
     @Nullable final AudioDeviceInfo device = getTargetDevice();
-    final boolean isBitPerfectMixer;
+    @Nullable final MixerFormat mixerFormat;
     synchronized (this) {
-      isBitPerfectMixer = prepareOutputLocked(config, device);
+      mixerFormat = prepareOutputLocked(config, device);
     }
     @Nullable final CharSequence productName = device == null ? null : device.getProductName();
     @Nullable final String deviceName = productName == null ? null : productName.toString();
     final int channels = Integer.bitCount(config.channelMask);
-    final int androidMixerSampleRate = isBitPerfectMixer ? 0 : getMixerSampleRate();
+    final boolean isBitPerfectMixer = mixerFormat != null && mixerFormat.isBitPerfect;
+    final int androidMixerSampleRate;
+    if (isBitPerfectMixer) {
+      androidMixerSampleRate = 0;
+    } else if (mixerFormat != null) {
+      androidMixerSampleRate = mixerFormat.sampleRate;
+    } else {
+      androidMixerSampleRate = getMixerSampleRate();
+    }
     signalPath.setAndroidOutput(isBitPerfectMixer, deviceName, config.sampleRate, channels, config.encoding, androidMixerSampleRate);
     broadcast(false);
   }
 
-  /// true when the bit-perfect mixer plays [config].
-  private boolean prepareOutputLocked(OutputConfig config, @Nullable AudioDeviceInfo device) {
+  /// the mixer format [config] plays through, null when android's mixer keeps its own format.
+  @Nullable
+  private MixerFormat prepareOutputLocked(OutputConfig config, @Nullable AudioDeviceInfo device) {
     if (!bitPerfectEnabled) {
       clearAppliedMixerAttributes();
       status = statusOf(REASON_DISABLED, null, 0, 0);
-      return false;
+      return null;
     }
     if (Build.VERSION.SDK_INT < 34) {
       status = statusOf(REASON_UNSUPPORTED_ANDROID, null, 0, 0);
-      return false;
+      return null;
     }
-    final List<BitPerfectFormat> formats = device == null ? Collections.emptyList() : getBitPerfectFormats(device);
+    final DeviceMixerFormats formats = device == null ? DeviceMixerFormats.EMPTY : getMixerFormats(device);
     if (device == null || formats.isEmpty()) {
       clearAppliedMixerAttributes();
       status = statusOf(REASON_NO_DEVICE, device, 0, 0);
-      return false;
+      return null;
     }
-    @Nullable final BitPerfectFormat match = isIntegerPcm(config.encoding)
-        ? findFormat(formats, config.encoding, config.sampleRate, config.channelMask)
+    @Nullable final MixerFormat bitPerfectMatch = isIntegerPcm(config.encoding)
+        ? findFormat(formats.bitPerfect, config.encoding, config.sampleRate, config.channelMask)
         : null;
+    @Nullable final MixerFormat match = bitPerfectMatch != null
+        ? bitPerfectMatch
+        : findNativeRateFormat(formats.nativeRate, config.sampleRate, config.channelMask);
     if (match == null) {
       clearAppliedMixerAttributes();
       status = statusOf(REASON_UNSUPPORTED_FORMAT, device, 0, 0);
-      return false;
+      return null;
     }
     final android.media.AudioAttributes audioAttributes = config.audioAttributes.getPlatformAudioAttributes();
     if (match != appliedFormat || appliedDevice == null || appliedDevice.getId() != device.getId()) {
@@ -357,10 +371,14 @@ final class AudioOutputManager {
         appliedAudioAttributes = audioAttributes;
       }
     }
-    status = appliedFormat == null
-        ? statusOf(REASON_UNSUPPORTED_FORMAT, device, 0, 0)
-        : statusOf(REASON_ACTIVE, device, config.sampleRate, bitDepthOf(config.encoding));
-    return appliedFormat != null;
+    if (appliedFormat == null) {
+      status = statusOf(REASON_UNSUPPORTED_FORMAT, device, 0, 0);
+    } else if (appliedFormat.isBitPerfect) {
+      status = statusOf(REASON_ACTIVE, device, config.sampleRate, bitDepthOf(config.encoding));
+    } else {
+      status = statusOf(REASON_NATIVE_RATE, device, config.sampleRate, bitDepthOf(appliedFormat.encoding));
+    }
+    return appliedFormat;
   }
 
   /// what bit-perfect can do on the current output before anything plays, an output in use keeps reporting its own stream.
@@ -383,15 +401,19 @@ final class AudioOutputManager {
       return;
     }
     @Nullable final AudioDeviceInfo device = getTargetDevice();
-    final List<BitPerfectFormat> formats = device == null ? Collections.emptyList() : getBitPerfectFormats(device);
+    final DeviceMixerFormats formats = device == null ? DeviceMixerFormats.EMPTY : getMixerFormats(device);
     if (device == null || formats.isEmpty()) {
       status = statusOf(REASON_NO_DEVICE, device, 0, 0);
       return;
     }
     if (appliedFormat != null && appliedDevice != null && appliedDevice.getId() == device.getId()) return;
+    if (formats.bitPerfect.isEmpty()) {
+      status = statusOf(REASON_NATIVE_RATE, device, 0, 0);
+      return;
+    }
     int maxSampleRate = 0;
     int maxBitDepth = 0;
-    for (BitPerfectFormat format : formats) {
+    for (MixerFormat format : formats.bitPerfect) {
       maxSampleRate = Math.max(maxSampleRate, format.sampleRate);
       maxBitDepth = Math.max(maxBitDepth, bitDepthOf(format.encoding));
     }
@@ -443,10 +465,10 @@ final class AudioOutputManager {
     synchronized (this) {
       for (AudioDeviceInfo device : devices) {
         if (added) {
-          bitPerfectFormatsCache.remove(device.getId());
-          if (!getBitPerfectFormats(device).isEmpty()) affectsBitPerfect = true;
+          mixerFormatsCache.remove(device.getId());
+          if (!getMixerFormats(device).isEmpty()) affectsBitPerfect = true;
         } else {
-          final List<BitPerfectFormat> removed = bitPerfectFormatsCache.remove(device.getId());
+          final DeviceMixerFormats removed = mixerFormatsCache.remove(device.getId());
           if (removed != null && !removed.isEmpty()) affectsBitPerfect = true;
           if (appliedDevice != null && appliedDevice.getId() == device.getId()) {
             appliedFormat = null;
@@ -519,19 +541,34 @@ final class AudioOutputManager {
     return null;
   }
 
-  private synchronized List<BitPerfectFormat> getBitPerfectFormats(AudioDeviceInfo device) {
-    List<BitPerfectFormat> formats = bitPerfectFormatsCache.get(device.getId());
+  private synchronized DeviceMixerFormats getMixerFormats(AudioDeviceInfo device) {
+    DeviceMixerFormats formats = mixerFormatsCache.get(device.getId());
     if (formats == null) {
-      formats = Build.VERSION.SDK_INT >= 34 ? BitPerfectFormat.listFor(audioManager, device) : Collections.emptyList();
-      bitPerfectFormatsCache.put(device.getId(), formats);
+      formats = Build.VERSION.SDK_INT >= 34 ? DeviceMixerFormats.listFor(audioManager, device) : DeviceMixerFormats.EMPTY;
+      mixerFormatsCache.put(device.getId(), formats);
     }
     return formats;
   }
 
   @Nullable
-  private static BitPerfectFormat findFormat(List<BitPerfectFormat> formats, int encoding, int sampleRate, int channelMask) {
-    for (BitPerfectFormat format : formats) {
+  private static MixerFormat findFormat(List<MixerFormat> formats, int encoding, int sampleRate, int channelMask) {
+    for (MixerFormat format : formats) {
       if (format.encoding == encoding && format.sampleRate == sampleRate && format.channelMask == channelMask) return format;
+    }
+    return null;
+  }
+
+  @Nullable
+  private static MixerFormat findNativeRateFormat(List<MixerFormat> formats, int sampleRate, int channelMask) {
+    final int[] encodings = losslessEncodingsFor(C.ENCODING_PCM_FLOAT);
+    for (int encoding : encodings) {
+      @Nullable final MixerFormat match = findFormat(formats, encoding, sampleRate, channelMask);
+      if (match != null) return match;
+    }
+    // -- mono tracks on stereo dacs, the mixer converts the channels itself
+    for (int encoding : encodings) {
+      @Nullable final MixerFormat match = findFormat(formats, encoding, sampleRate, AudioFormat.CHANNEL_OUT_STEREO);
+      if (match != null) return match;
     }
     return null;
   }
@@ -636,29 +673,54 @@ final class AudioOutputManager {
     return map;
   }
 
+  private static final class DeviceMixerFormats {
+    static final DeviceMixerFormats EMPTY = new DeviceMixerFormats(Collections.emptyList(), Collections.emptyList());
+
+    final List<MixerFormat> bitPerfect;
+
+    /// mandatory for usb outputs on Android 14+, unlike bit-perfect.
+    final List<MixerFormat> nativeRate;
+
+    private DeviceMixerFormats(List<MixerFormat> bitPerfect, List<MixerFormat> nativeRate) {
+      this.bitPerfect = bitPerfect;
+      this.nativeRate = nativeRate;
+    }
+
+    boolean isEmpty() {
+      return bitPerfect.isEmpty() && nativeRate.isEmpty();
+    }
+
+    @RequiresApi(34)
+    static DeviceMixerFormats listFor(AudioManager audioManager, AudioDeviceInfo device) {
+      final List<MixerFormat> bitPerfect = new ArrayList<>();
+      final List<MixerFormat> nativeRate = new ArrayList<>();
+      for (AudioMixerAttributes attributes : audioManager.getSupportedMixerAttributes(device)) {
+        final int mixerBehavior = attributes.getMixerBehavior();
+        if (mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT) {
+          bitPerfect.add(new MixerFormat(attributes, true));
+        } else if (mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT) {
+          nativeRate.add(new MixerFormat(attributes, false));
+        }
+      }
+      return new DeviceMixerFormats(bitPerfect, nativeRate);
+    }
+  }
+
   @RequiresApi(34)
-  private static final class BitPerfectFormat {
+  private static final class MixerFormat {
     final AudioMixerAttributes attributes;
+    final boolean isBitPerfect;
     final int encoding;
     final int sampleRate;
     final int channelMask;
 
-    private BitPerfectFormat(AudioMixerAttributes attributes) {
+    private MixerFormat(AudioMixerAttributes attributes, boolean isBitPerfect) {
       final AudioFormat format = attributes.getFormat();
       this.attributes = attributes;
+      this.isBitPerfect = isBitPerfect;
       this.encoding = format.getEncoding();
       this.sampleRate = format.getSampleRate();
       this.channelMask = format.getChannelMask();
-    }
-
-    static List<BitPerfectFormat> listFor(AudioManager audioManager, AudioDeviceInfo device) {
-      final List<BitPerfectFormat> list = new ArrayList<>();
-      for (AudioMixerAttributes attributes : audioManager.getSupportedMixerAttributes(device)) {
-        if (attributes.getMixerBehavior() == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT) {
-          list.add(new BitPerfectFormat(attributes));
-        }
-      }
-      return list;
     }
 
     boolean setPreferred(AudioManager audioManager, android.media.AudioAttributes audioAttributes, AudioDeviceInfo device) {
