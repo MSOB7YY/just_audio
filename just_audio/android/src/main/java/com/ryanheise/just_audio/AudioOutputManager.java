@@ -11,6 +11,7 @@ import android.media.AudioMixerAttributes;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -36,6 +38,8 @@ import java.util.Set;
 /// tracks the bit-perfect mixer can't take still get android's mixer opened at their own rate on usb outputs.
 @UnstableApi
 final class AudioOutputManager {
+
+  private static final String TAG = "AudioOutputManager";
 
   private static final String REASON_ACTIVE = "active";
   private static final String REASON_READY = "ready";
@@ -349,6 +353,7 @@ final class AudioOutputManager {
     if (device == null || formats.isEmpty()) {
       clearAppliedMixerAttributes();
       status = statusOf(REASON_NO_DEVICE, device, 0, 0);
+      Log.i(TAG, "no mixer formats on " + describeDevice(device));
       return null;
     }
     @Nullable final MixerFormat bitPerfectMatch = isIntegerPcm(config.encoding)
@@ -360,12 +365,16 @@ final class AudioOutputManager {
     if (match == null) {
       clearAppliedMixerAttributes();
       status = statusOf(REASON_UNSUPPORTED_FORMAT, device, 0, 0);
+      Log.i(TAG, "no mixer format for " + describeConfig(config) + " on " + describeDevice(device) + ": " + describeMixerFormats(formats));
       return null;
     }
     final android.media.AudioAttributes audioAttributes = config.audioAttributes.getPlatformAudioAttributes();
     if (match != appliedFormat || appliedDevice == null || appliedDevice.getId() != device.getId()) {
       clearAppliedMixerAttributes();
-      if (match.setPreferred(audioManager, audioAttributes, device)) {
+      final boolean didApply = match.setPreferred(audioManager, audioAttributes, device);
+      final String resultText = didApply ? "applied " : "android refused ";
+      Log.i(TAG, resultText + match + " for " + describeConfig(config) + " on " + describeDevice(device));
+      if (didApply) {
         appliedFormat = match;
         appliedDevice = device;
         appliedAudioAttributes = audioAttributes;
@@ -573,6 +582,40 @@ final class AudioOutputManager {
     return null;
   }
 
+  private static String describeDevice(@Nullable AudioDeviceInfo device) {
+    if (device == null) return "no device";
+    return device.getProductName() + " (type " + device.getType() + ")";
+  }
+
+  private static String describeConfig(OutputConfig config) {
+    return "enc " + config.encoding + " " + config.sampleRate + " Hz mask 0x" + Integer.toHexString(config.channelMask);
+  }
+
+  /// rates grouped by behavior, encoding and channels, so a whole dac fits in one log line.
+  private static String describeMixerFormats(DeviceMixerFormats formats) {
+    final Map<String, List<Integer>> ratesByLayout = new LinkedHashMap<>();
+    addRatesByLayout(ratesByLayout, formats.bitPerfect);
+    addRatesByLayout(ratesByLayout, formats.nativeRate);
+    final StringBuilder text = new StringBuilder();
+    for (Map.Entry<String, List<Integer>> entry : ratesByLayout.entrySet()) {
+      if (text.length() > 0) text.append("; ");
+      text.append(entry.getKey()).append(' ').append(entry.getValue());
+    }
+    return text.toString();
+  }
+
+  private static void addRatesByLayout(Map<String, List<Integer>> ratesByLayout, List<MixerFormat> formats) {
+    for (MixerFormat format : formats) {
+      final String layoutText = format.toLayoutText();
+      List<Integer> rates = ratesByLayout.get(layoutText);
+      if (rates == null) {
+        rates = new ArrayList<>();
+        ratesByLayout.put(layoutText, rates);
+      }
+      rates.add(format.sampleRate);
+    }
+  }
+
   /// narrowest first so integer sources keep their own depth, float goes into the widest container.
   private static int[] losslessEncodingsFor(@C.PcmEncoding int encoding) {
     switch (encoding) {
@@ -727,8 +770,21 @@ final class AudioOutputManager {
       try {
         return audioManager.setPreferredMixerAttributes(audioAttributes, device, attributes);
       } catch (RuntimeException e) {
+        Log.w(TAG, "setPreferredMixerAttributes failed", e);
         return false;
       }
+    }
+
+    /// with the index mask, entries that only have one can't match a track.
+    String toLayoutText() {
+      final int channelIndexMask = attributes.getFormat().getChannelIndexMask();
+      final String behaviorText = isBitPerfect ? "bit-perfect" : "default";
+      return behaviorText + " enc " + encoding + " mask 0x" + Integer.toHexString(channelMask) + " index 0x" + Integer.toHexString(channelIndexMask);
+    }
+
+    @Override
+    public String toString() {
+      return toLayoutText() + " " + sampleRate + " Hz";
     }
 
     void clearPreferred(AudioManager audioManager, android.media.AudioAttributes audioAttributes, AudioDeviceInfo device) {
