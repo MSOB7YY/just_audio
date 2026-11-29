@@ -2,6 +2,7 @@
 package com.ryanheise.just_audio;
 
 import android.media.AudioDeviceInfo;
+import android.util.Log;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
@@ -21,6 +22,10 @@ import java.util.List;
 final class UsbDirectAudioOutput implements AudioOutput {
 
   static final long RING_DURATION_US = 250_000;
+
+  private static final String TAG = "UsbDirectAudioOutput";
+  private static final int CALLER_FRAMES_START = 2;
+  private static final int CALLER_FRAMES_COUNT = 10;
 
   private final UsbDirectManager manager;
   private final UsbAudioDevice device;
@@ -115,9 +120,25 @@ final class UsbDirectAudioOutput implements AudioOutput {
 
   @Override
   public void release() {
+    Log.i(TAG, "released by " + describeCaller());
     stream.release();
     device.releaseStream(stream);
     for (Listener listener : listeners) listener.onReleased();
+  }
+
+  /// each drop restarts the dac, so stutter reports show what dropped it.
+  private static String describeCaller() {
+    final StackTraceElement[] frames = new Throwable().getStackTrace();
+    final StringBuilder text = new StringBuilder();
+    final int end = Math.min(frames.length, CALLER_FRAMES_START + CALLER_FRAMES_COUNT);
+    for (int i = CALLER_FRAMES_START; i < end; i++) {
+      final StackTraceElement frame = frames[i];
+      final String className = frame.getClassName();
+      final String simpleClassName = className.substring(className.lastIndexOf('.') + 1);
+      if (i > CALLER_FRAMES_START) text.append(" < ");
+      text.append(simpleClassName).append('.').append(frame.getMethodName());
+    }
+    return text.toString();
   }
 
   @Override

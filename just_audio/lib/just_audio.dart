@@ -1703,9 +1703,9 @@ class AudioPlayer {
           final initialSeekValues = _initialSeekValues ??
               _InitialSeekValues(position: position, index: currentIndex);
           _initialSeekValues = null;
+          // -- a fresh native player has no old video to keep
           final duration = await _load(platform, _audioSource!, _videoOptions,
-              initialSeekValues: initialSeekValues,
-              keepOldVideoSource: _keepOldVideoSource);
+              initialSeekValues: initialSeekValues, keepOldVideoSource: false);
           if (checkInterruption()) return platform;
           durationCompleter.complete(duration);
         } catch (e, stackTrace) {

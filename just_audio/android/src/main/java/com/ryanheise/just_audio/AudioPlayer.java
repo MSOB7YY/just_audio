@@ -31,6 +31,7 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.util.StuckPlayerException;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.common.util.Util;
 import androidx.media3.datasource.DataSource;
@@ -789,6 +790,12 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             fallbackRenderer();
             return;
         }
+        // -- a stalled output needs a new audio track, not other decoders
+        if (isStuckPlayingError(error)) {
+            didFallbackForItem = true;
+            rebuildPlayer();
+            return;
+        }
     }
       
     if (error instanceof ExoPlaybackException) {
@@ -800,6 +807,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         setSourceKeepingPosition(this.audioSource);
         return;
       }
+      String errorMessage = exoError.getMessage();
       switch (exoError.type) {
         case ExoPlaybackException.TYPE_SOURCE:
           Log.e(TAG, "TYPE_SOURCE: " + exoError.getSourceException().getMessage());
@@ -810,14 +818,16 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
           break;
 
         case ExoPlaybackException.TYPE_UNEXPECTED:
-          Log.e(TAG, "TYPE_UNEXPECTED: " + exoError.getUnexpectedException().getMessage());
+          final String unexpectedError = exoError.getUnexpectedException().toString();
+          Log.e(TAG, "TYPE_UNEXPECTED: " + unexpectedError);
+          errorMessage += ": " + unexpectedError;
           break;
 
         default:
           Log.e(TAG, "default ExoPlaybackException: " + exoError.getUnexpectedException().getMessage());
       }
       // TODO: send both errorCode and type
-      sendError(String.valueOf(exoError.type), exoError.getMessage());
+      sendError(String.valueOf(exoError.type), errorMessage);
     } else {
       Log.e(TAG, "default PlaybackException: " + error.getMessage());
       sendError(String.valueOf(error.errorCode), error.getMessage());
@@ -834,6 +844,12 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     //     player.seekTo(nextIndex, 0);
     //   }
     // }
+  }
+
+  private static boolean isStuckPlayingError(PlaybackException error) {
+    final Throwable cause = error.getCause();
+    if (!(cause instanceof StuckPlayerException)) return false;
+    return ((StuckPlayerException) cause).stuckType == StuckPlayerException.STUCK_PLAYING_NO_PROGRESS;
   }
 
   private void completeSeek() {

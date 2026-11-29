@@ -133,7 +133,9 @@ class UsbAudioStream {
       if (feedbackUrb_ == nullptr) return false;
     }
     // -- queued urbs keep their audio in the ring until reaped, the player still gets the whole ring duration on top
-    const int64_t maxQueuedFrames = static_cast<int64_t>(kUrbCount) * packetsPerUrb_ * maxFramesPerPacket_;
+    // -- sized by the capped feedback rate, the endpoint's packet limit made it 8+ s so the player read into the next item early
+    const int64_t maxUrbFramesPerPacket = static_cast<int64_t>(std::ceil(maxFeedbackFramesPerPacket_));
+    const int64_t maxQueuedFrames = static_cast<int64_t>(kUrbCount) * packetsPerUrb_ * maxUrbFramesPerPacket;
     ringCapacityFrames_ = static_cast<int64_t>(sampleRate_) * kRingDurationMs / 1000 + maxQueuedFrames;
     ring_ = static_cast<uint8_t *>(malloc(static_cast<size_t>(ringCapacityFrames_ * inputFrameBytes_)));
     if (ring_ == nullptr) return false;

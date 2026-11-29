@@ -51,6 +51,9 @@ final class AudioOutputManager {
 
   private static final int USB_DIRECT_DEVICE_ID = -1;
 
+  // -- off cuz it played at the wrong speed on a usb dac (#1281)
+  private static final boolean IS_NATIVE_RATE_FALLBACK_ENABLED = false;
+
   @Nullable private static AudioOutputManager instance;
 
   static AudioOutputManager get(Context context) {
@@ -741,7 +744,7 @@ final class AudioOutputManager {
         final int mixerBehavior = attributes.getMixerBehavior();
         if (mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT) {
           bitPerfect.add(new MixerFormat(attributes, true));
-        } else if (mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT) {
+        } else if (IS_NATIVE_RATE_FALLBACK_ENABLED && mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT) {
           nativeRate.add(new MixerFormat(attributes, false));
         }
       }
