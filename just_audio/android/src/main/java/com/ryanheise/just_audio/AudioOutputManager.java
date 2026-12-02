@@ -50,6 +50,7 @@ final class AudioOutputManager {
   private static final String REASON_UNSUPPORTED_FORMAT = "unsupported_format";
 
   private static final int USB_DIRECT_DEVICE_ID = -1;
+  private static final int MAX_MIXER_SAMPLE_RATE = 192_000;
 
   // -- off cuz it played at the wrong speed on a usb dac (#1281)
   private static final boolean IS_NATIVE_RATE_FALLBACK_ENABLED = false;
@@ -174,6 +175,14 @@ final class AudioOutputManager {
     if (device == null) return sampleRate;
     final int targetRate = device.getTargetSampleRate(sampleRate, channels);
     return targetRate == 0 ? sampleRate : targetRate;
+  }
+
+  /// android's own output refuses rates above [MAX_MIXER_SAMPLE_RATE], a claimed usb dac has its own converter.
+  int getMixerTargetSampleRate(int sampleRate, int channels) {
+    if (sampleRate <= MAX_MIXER_SAMPLE_RATE || usbDirect.getDevice() != null) return sampleRate;
+    int targetRate = sampleRate;
+    while (targetRate > MAX_MIXER_SAMPLE_RATE) targetRate /= 2;
+    return targetRate;
   }
 
   void setPreferredDevice(@Nullable Integer deviceId) {

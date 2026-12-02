@@ -9,10 +9,10 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.Arrays;
 
-/// resamples float PCM to a rate the claimed usb dac supports, only active when the track's own rate isn't one.
+/// resamples float PCM to the rate [TargetSampleRate] asks for, only active when that isn't the track's own.
 /// windowed sinc (kaiser, about -80 dB stopband) with its cutoff lowered when downsampling so nothing aliases.
 @UnstableApi
-final class UsbRateConverterAudioProcessor extends BaseAudioProcessor {
+final class RateConverterAudioProcessor extends BaseAudioProcessor {
 
   private static final int ZERO_CROSSINGS = 24;
   private static final int TABLE_STEPS_PER_UNIT = 512;
@@ -31,6 +31,8 @@ final class UsbRateConverterAudioProcessor extends BaseAudioProcessor {
   private int halfWidth;
   private float[] kernel = new float[0];
   private float kernelScale;
+  private boolean isFixedPhase;
+  private float[] fixedWeights = new float[0];
 
   private float[] history = new float[0];
   private int historyFrames;
@@ -38,7 +40,7 @@ final class UsbRateConverterAudioProcessor extends BaseAudioProcessor {
   private float[] inputScratch = new float[0];
   private float[] outputScratch = new float[0];
 
-  UsbRateConverterAudioProcessor(TargetSampleRate targetSampleRate) {
+  RateConverterAudioProcessor(TargetSampleRate targetSampleRate) {
     this.targetSampleRate = targetSampleRate;
   }
 
@@ -64,6 +66,8 @@ final class UsbRateConverterAudioProcessor extends BaseAudioProcessor {
     final double cutoff = Math.min(1.0, 1.0 / step) * CUTOFF_MARGIN;
     halfWidth = (int) Math.ceil(ZERO_CROSSINGS / cutoff);
     buildKernel(cutoff);
+    isFixedPhase = step == Math.rint(step);
+    if (isFixedPhase) buildFixedWeights();
     historyFrames = halfWidth;
     ensureHistory(halfWidth * 4);
     Arrays.fill(history, 0, historyFrames * channels, 0f);
@@ -73,6 +77,7 @@ final class UsbRateConverterAudioProcessor extends BaseAudioProcessor {
   @Override
   protected void onReset() {
     kernel = new float[0];
+    fixedWeights = new float[0];
     history = new float[0];
     inputScratch = new float[0];
     outputScratch = new float[0];
@@ -111,7 +116,11 @@ final class UsbRateConverterAudioProcessor extends BaseAudioProcessor {
       final int outputSamples = outputFrames * channels;
       if (outputScratch.length < outputSamples) outputScratch = new float[outputSamples];
       for (int f = 0; f < outputFrames; f++) {
-        interpolate(position, outputScratch, f * channels);
+        if (isFixedPhase) {
+          interpolateFixed((int) position, outputScratch, f * channels);
+        } else {
+          interpolate(position, outputScratch, f * channels);
+        }
         position += step;
       }
       final ByteBuffer output = replaceOutputBuffer(outputSamples * 4);
@@ -134,6 +143,25 @@ final class UsbRateConverterAudioProcessor extends BaseAudioProcessor {
       final int base = k * channels;
       for (int ch = 0; ch < channels; ch++) out[offset + ch] += history[base + ch] * weight;
     }
+  }
+
+  /// whole number ratios always read at whole input frames, so every output has the same weights.
+  private void interpolateFixed(int center, float[] out, int offset) {
+    final int base = (center - halfWidth + 1) * channels;
+    for (int ch = 0; ch < channels; ch++) {
+      float sum = 0f;
+      int index = base + ch;
+      for (float weight : fixedWeights) {
+        sum += history[index] * weight;
+        index += channels;
+      }
+      out[offset + ch] = sum;
+    }
+  }
+
+  private void buildFixedWeights() {
+    fixedWeights = new float[halfWidth * 2];
+    for (int i = 0; i < fixedWeights.length; i++) fixedWeights[i] = kernelAt(Math.abs(i - halfWidth + 1));
   }
 
   private float kernelAt(double distance) {

@@ -408,6 +408,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
 
   @Override
   public void onTracksChanged(Tracks tracks) {
+    if (player.getPlaybackState() == Player.STATE_READY && preferFfmpegIfAudioMissing()) return;
     sendAudioTracks(tracks);
     applyTextTrackSelection(tracks);
     sendTextTracks(tracks);
@@ -719,6 +720,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
   public void onPlaybackStateChanged(int playbackState) {
     switch (playbackState) {
       case Player.STATE_READY:
+        if (preferFfmpegIfAudioMissing()) return;
         if (player.getPlayWhenReady())
           updatePosition();
         processingState = ProcessingState.ready;
@@ -755,6 +757,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         startWatchingBuffer();
         break;
       case Player.STATE_ENDED:
+        if (preferFfmpegIfAudioMissing()) return;
         ppLoopingPlayer(false);
         if (processingState != ProcessingState.completed) {
           updatePosition();
@@ -807,6 +810,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         setSourceKeepingPosition(this.audioSource);
         return;
       }
+      if (preferFfmpegIfUnsupported(exoError)) return;
       String errorMessage = exoError.getMessage();
       switch (exoError.type) {
         case ExoPlaybackException.TYPE_SOURCE:
@@ -871,7 +875,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
           final Boolean keepOldVideoSource = call.argument("keepOldVideoSource");
           final Map<?, ?> videoOptionsMap = call.argument("videoOptions");
           final VideoOptions videoOptions = videoOptionsMap == null ? null
-              : VideoOptions.fromMap(videoOptionsMap, getVideoSource(videoOptionsMap.get("videoSource")));
+              : VideoOptions.fromMap(videoOptionsMap, getVideoSource(videoOptionsMap));
           final long initialPositionFinal = initialPosition == null ? C.TIME_UNSET : initialPosition / 1000;
           final MediaSource audioSource = getAudioSource(call.argument("audioSource"));
           load(audioSource, videoOptions, initialPositionFinal, initialIndex, audioTrackId, keepOldVideoSource, result);
@@ -1058,12 +1062,14 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     }
   }
 
-  private MediaSource getVideoSource(final Object json) {
-    Map<?, ?> map = (Map<?, ?>) json;
+  private MediaSource getVideoSource(final Map<?, ?> videoOptionsMap) {
+    Map<?, ?> map = (Map<?, ?>) videoOptionsMap.get("videoSource");
     String id = (String) map.get("id");
     MediaSource videoSource = videoSources.get(id);
     if (videoSource == null) {
-      videoSource = decodeSource(map);
+      // -- FFmpeg only gives sound, next to the audio source it would play twice
+      final boolean canUseFfmpeg = Boolean.TRUE.equals(videoOptionsMap.get("videoOnly"));
+      videoSource = decodeSource(map, canUseFfmpeg);
       videoSources.put(id, videoSource);
     }
     return videoSource;
@@ -1074,19 +1080,26 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     String id = (String) map.get("id");
     MediaSource mediaSource = mediaSources.get(id);
     if (mediaSource == null) {
-      mediaSource = decodeSource(map);
+      mediaSource = decodeSource(map, true);
       mediaSources.put(id, mediaSource);
     }
     return mediaSource;
   }
 
-  private MediaSource decodeSource(final Object json) {
+  private MediaSource decodeSource(final Object json, final boolean canUseFfmpeg) {
     Map<?, ?> map = (Map<?, ?>) json;
     String id = (String) map.get("id");
     switch ((String) map.get("type")) {
       case "progressive":
-        return new ProgressiveMediaSource.Factory(buildDataSourceFactory(), extractorsFactory)
-            .createMediaSource(new MediaItem.Builder().setUri(Uri.parse((String) map.get("uri"))).setTag(id).build());
+        final DataSource.Factory dataSourceFactory = buildDataSourceFactory();
+        final Uri uri = Uri.parse((String) map.get("uri"));
+        if (!canUseFfmpeg) {
+          return new ProgressiveMediaSource.Factory(dataSourceFactory, extractorsFactory)
+              .createMediaSource(new MediaItem.Builder().setUri(uri).setTag(id).build());
+        }
+        final FfmpegFallbackExtractor.Factory ffmpegFallback = new FfmpegFallbackExtractor.Factory(dataSourceFactory, extractorsFactory);
+        return new ProgressiveMediaSource.Factory(dataSourceFactory, ffmpegFallback)
+            .createMediaSource(new MediaItem.Builder().setUri(uri).setTag(ffmpegFallback).build());
       case "dash":
         return new DashMediaSource.Factory(buildDataSourceFactory()).createMediaSource(new MediaItem.Builder()
             .setUri(Uri.parse((String) map.get("uri"))).setMimeType(MimeTypes.APPLICATION_MPD).setTag(id).build());
@@ -1260,7 +1273,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
   private void setVideoOptions(final Map<?, ?> map) {
     sendDisposeVideo();
 
-    final MediaSource videoSource = map == null ? null : getVideoSource(map.get("videoSource"));
+    final MediaSource videoSource = map == null ? null : getVideoSource(map);
     final VideoOptions videoOptions = map == null ? null : VideoOptions.fromMap(map, videoSource);
     this.videoOptions = videoOptions;
     this.handledVideoError = false;
@@ -1485,8 +1498,9 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             boolean enableAudioOutputPlaybackParams) {
           return new DefaultAudioSink.Builder(context)
               .setAudioProcessorChain(new PlaybackAudioProcessorChain(
+                  new RateConverterAudioProcessor(outputManager::getMixerTargetSampleRate),
                   new SilenceSkippingAudioProcessor(silenceDurationUs, 0f, silenceDurationUs, 0, silenceThresholdPCM),
-                  new UsbRateConverterAudioProcessor(outputManager::getUsbTargetSampleRate)))
+                  new RateConverterAudioProcessor(outputManager::getUsbTargetSampleRate)))
               .setEnableFloatOutput(true)
               .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
               .setAudioOutputProvider(new BitPerfectAudioOutputProvider(
@@ -1918,6 +1932,35 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     didFallbackForItem = true;
     rendererTier = nextTier;
     rebuildPlayer();
+  }
+
+  /// the container opened, but its audio has no decoder or wasn't even listed as a track.
+  private boolean preferFfmpegIfAudioMissing() {
+    final Tracks tracks = player.getCurrentTracks();
+    if (tracks.isTypeSupported(C.TRACK_TYPE_AUDIO, true)) return false;
+    // -- FFmpeg only gives sound, a video file would lose its picture
+    if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !(this.mediaSource instanceof MergingMediaSource)) return false;
+    return preferFfmpeg(player.getCurrentMediaItem());
+  }
+
+  private boolean preferFfmpegIfUnsupported(ExoPlaybackException error) {
+    if (error.errorCode != PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
+        error.errorCode != PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) return false;
+    // -- can be the next item, loaded while this one plays
+    final Timeline timeline = player.getCurrentTimeline();
+    final int periodIndex = error.mediaPeriodId == null ? C.INDEX_UNSET : timeline.getIndexOfPeriod(error.mediaPeriodId.periodUid);
+    if (periodIndex == C.INDEX_UNSET) return false;
+    final int windowIndex = timeline.getPeriod(periodIndex, new Timeline.Period()).windowIndex;
+    return preferFfmpeg(timeline.getWindow(windowIndex, new Timeline.Window()).mediaItem);
+  }
+
+  private boolean preferFfmpeg(@Nullable MediaItem item) {
+    if (item == null || item.localConfiguration == null || this.mediaSource == null) return false;
+    final Object tag = item.localConfiguration.tag;
+    if (!(tag instanceof FfmpegFallbackExtractor.Factory)) return false;
+    final boolean didChange = ((FfmpegFallbackExtractor.Factory) tag).preferFfmpeg();
+    if (didChange) setSourceKeepingPosition(this.mediaSource);
+    return didChange;
   }
 
   private void rebuildPlayer() {

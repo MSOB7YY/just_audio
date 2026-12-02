@@ -7,27 +7,28 @@ import androidx.media3.common.audio.SonicAudioProcessor;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor;
 
-/// silence skipping -> speed/pitch -> equalizer -> sound effects -> usb dac rate conversion, so the equalizer and effects shape
-/// what is actually heard and run at the track's own rate.
+/// android mixer rate limit -> silence skipping -> speed/pitch -> equalizer -> sound effects -> usb dac rate conversion, so the
+/// equalizer and effects shape what is actually heard and run at the track's own rate.
 @UnstableApi
 final class PlaybackAudioProcessorChain implements AudioProcessorChain {
 
   private final SilenceSkippingAudioProcessor silenceSkippingAudioProcessor;
   private final SonicAudioProcessor sonicAudioProcessor;
-  private final UsbRateConverterAudioProcessor usbRateConverterAudioProcessor;
+  private final RateConverterAudioProcessor usbRateConverter;
   private final AudioProcessor[] audioProcessors;
 
-  PlaybackAudioProcessorChain(SilenceSkippingAudioProcessor silenceSkippingAudioProcessor,
-      UsbRateConverterAudioProcessor usbRateConverterAudioProcessor) {
+  PlaybackAudioProcessorChain(RateConverterAudioProcessor mixerRateLimiter,
+      SilenceSkippingAudioProcessor silenceSkippingAudioProcessor, RateConverterAudioProcessor usbRateConverter) {
     this.silenceSkippingAudioProcessor = silenceSkippingAudioProcessor;
     this.sonicAudioProcessor = new SonicAudioProcessor();
-    this.usbRateConverterAudioProcessor = usbRateConverterAudioProcessor;
+    this.usbRateConverter = usbRateConverter;
     this.audioProcessors = new AudioProcessor[] {
+        mixerRateLimiter,
         silenceSkippingAudioProcessor,
         sonicAudioProcessor,
         new ParametricEqualizerAudioProcessor(),
         new SoundEffectsAudioProcessor(),
-        usbRateConverterAudioProcessor,
+        usbRateConverter,
     };
   }
 
@@ -57,6 +58,6 @@ final class PlaybackAudioProcessorChain implements AudioProcessorChain {
   @Override
   public long getSkippedOutputFrameCount() {
     final long skippedFrames = silenceSkippingAudioProcessor.getSkippedFrames();
-    return usbRateConverterAudioProcessor.toOutputFrameCount(skippedFrames);
+    return usbRateConverter.toOutputFrameCount(skippedFrames);
   }
 }
