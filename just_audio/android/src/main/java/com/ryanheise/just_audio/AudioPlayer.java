@@ -13,7 +13,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Surface;
-import android.util.Rational;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.AudioAttributes;
@@ -2101,28 +2100,6 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     public String getName() {
       return "PositionObserverRenderer";
     }
-  }
-
-  public Boolean willPlayWhenReady() {
-    return player.getPlayWhenReady();
-  }
-
-  public Boolean isPlaying() {
-    return player.isPlaying();
-  }
-
-  public Boolean hasVideo() {
-    return videoOptions != null;
-  }
-
-  public Rational getVideoRational() {
-    if (!hasVideo())
-      return null;
-    final Format info = (loopingPlayer != null ? loopingPlayer : player).getVideoFormat();
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-      return info == null ? new Rational(1, 1) : new Rational(info.width, info.height);
-    }
-    return null;
   }
 
 }

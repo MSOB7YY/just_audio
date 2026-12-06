@@ -1,7 +1,6 @@
 package com.ryanheise.just_audio;
 
 import android.content.Context;
-import android.util.Rational;
 
 import androidx.annotation.NonNull;
 import androidx.media3.common.util.UnstableApi;
@@ -26,7 +25,6 @@ public class MainMethodCallHandler implements MethodCallHandler {
   private final BinaryMessenger messenger;
 
   static private final Map<String, AudioPlayer> players = new HashMap<>();
-  static private String latestId;
   static private boolean activityVisible = false;
 
   static void setActivityVisible(boolean visible) {
@@ -37,30 +35,6 @@ public class MainMethodCallHandler implements MethodCallHandler {
 
   static Collection<AudioPlayer> allPlayers() {
     return players.values();
-  }
-
-  static public AudioPlayer latestAudioPlayer() {
-    return latestId == null ? null : players.get(latestId);
-  }
-
-  static public Boolean willPlayWhenReady() {
-    final AudioPlayer pl = latestAudioPlayer();
-    return pl == null ? false : pl.willPlayWhenReady();
-  }
-
-  static public Boolean isPlaying() {
-    final AudioPlayer pl = latestAudioPlayer();
-    return pl == null ? false : pl.isPlaying();
-  }
-
-  static public Boolean hasVideo() {
-    final AudioPlayer pl = latestAudioPlayer();
-    return pl == null ? false : pl.hasVideo();
-  }
-
-  static public Rational getVideoRational() {
-    final AudioPlayer pl = latestAudioPlayer();
-    return pl == null ? null : pl.getVideoRational();
   }
 
   public MainMethodCallHandler(FlutterPlugin.FlutterPluginBinding binding, BinaryMessenger messenger) {
@@ -78,8 +52,6 @@ public class MainMethodCallHandler implements MethodCallHandler {
           oldplayer.dispose();
           players.remove(id);
         }
-        final boolean isMainPlayer = Boolean.TRUE.equals(call.argument("isMainPlayer"));
-        if (isMainPlayer) latestId = id;
         final List<Object> rawAudioEffects = call.argument("androidAudioEffects");
 
         Context applicationContext = binding.getApplicationContext();
@@ -113,8 +85,6 @@ public class MainMethodCallHandler implements MethodCallHandler {
         if (player != null) {
           player.dispose();
           players.remove(id);
-          if (id.equals(latestId))
-            latestId = null;
         }
         outputManager().releaseIfUnused();
         result.success(new HashMap<String, Object>());
@@ -122,7 +92,6 @@ public class MainMethodCallHandler implements MethodCallHandler {
       }
       case "disposeAllPlayers": {
         dispose();
-        latestId = null;
         result.success(new HashMap<String, Object>());
         AudioPlayer.mediaSources.clear();
         AudioPlayer.videoSources.clear();
