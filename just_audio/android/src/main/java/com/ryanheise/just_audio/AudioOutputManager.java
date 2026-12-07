@@ -217,7 +217,7 @@ final class AudioOutputManager {
   List<Map<String, Object>> getOutputDevices() {
     final AudioDeviceInfo[] devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
     @Nullable final UsbAudioDevice usbDevice = usbDirect.getDevice();
-    @Nullable final AudioDeviceInfo routed = usbDevice == null ? getRoutedDevice() : null;
+    @Nullable final AudioDeviceInfo routed = usbDevice == null ? getPlayingDeviceOf(devices) : null;
     final List<Map<String, Object>> list = new ArrayList<>();
     if (usbDevice != null) list.add(usbDeviceEntryOf(usbDevice));
     for (AudioDeviceInfo device : devices) {
@@ -555,6 +555,23 @@ final class AudioOutputManager {
   }
 
   @Nullable
+  private AudioDeviceInfo getPlayingDeviceOf(AudioDeviceInfo[] devices) {
+    @Nullable final AudioDeviceInfo target = getTargetDevice();
+    if (target != null || Build.VERSION.SDK_INT >= 33) return target;
+    // -- no route api before 33, guessed by aosp's media order
+    @Nullable AudioDeviceInfo best = null;
+    int bestRank = 0;
+    for (AudioDeviceInfo device : devices) {
+      final int rank = mediaRouteRankOf(device.getType());
+      if (rank > bestRank) {
+        best = device;
+        bestRank = rank;
+      }
+    }
+    return best;
+  }
+
+  @Nullable
   private AudioDeviceInfo findOutputDevice(int deviceId) {
     for (AudioDeviceInfo device : audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
       if (device.getId() == deviceId) return device;
@@ -664,6 +681,36 @@ final class AudioOutputManager {
 
   private static boolean isUsbType(int type) {
     return type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_HEADSET || type == AudioDeviceInfo.TYPE_USB_ACCESSORY;
+  }
+
+  private static int mediaRouteRankOf(int type) {
+    switch (type) {
+      case AudioDeviceInfo.TYPE_HEARING_AID:
+      case AudioDeviceInfo.TYPE_BLE_HEADSET:
+      case AudioDeviceInfo.TYPE_BLE_SPEAKER:
+      case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+        return 5;
+      case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+      case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+      case AudioDeviceInfo.TYPE_LINE_ANALOG:
+      case AudioDeviceInfo.TYPE_LINE_DIGITAL:
+      case AudioDeviceInfo.TYPE_AUX_LINE:
+        return 4;
+      case AudioDeviceInfo.TYPE_USB_HEADSET:
+      case AudioDeviceInfo.TYPE_USB_DEVICE:
+      case AudioDeviceInfo.TYPE_USB_ACCESSORY:
+      case AudioDeviceInfo.TYPE_DOCK:
+      case AudioDeviceInfo.TYPE_DOCK_ANALOG:
+        return 3;
+      case AudioDeviceInfo.TYPE_HDMI:
+      case AudioDeviceInfo.TYPE_HDMI_ARC:
+      case AudioDeviceInfo.TYPE_HDMI_EARC:
+        return 2;
+      case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:
+        return 1;
+      default:
+        return 0;
+    }
   }
 
   private static boolean isSelectableOutput(int type) {
