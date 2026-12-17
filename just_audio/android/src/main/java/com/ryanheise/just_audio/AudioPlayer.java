@@ -658,7 +658,8 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         clearTextTrackSelection();
         broadcastImmediatePlaybackEvent(true);
         break;
-      case Player.DISCONTINUITY_REASON_SEEK:
+      default:
+        // -- skip silence / dart position out of sync for some reason / etc
         broadcastImmediatePlaybackEvent();
         break;
     }
