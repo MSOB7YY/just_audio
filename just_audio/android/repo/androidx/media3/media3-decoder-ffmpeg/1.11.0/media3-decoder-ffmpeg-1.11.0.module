@@ -42,11 +42,11 @@
         {
           "name": "media3-decoder-ffmpeg-1.11.0.aar",
           "url": "media3-decoder-ffmpeg-1.11.0.aar",
-          "size": 11323629,
-          "sha512": "2e45008d400ee8e6f1b97829e27547ae8b82ae6c30db56b8c0ad49013af270381f3e591a8be10fc3acd5f7d2658cae64af0b8e556781f3e28c3b34ad1d700203",
-          "sha256": "a7751d91a0b0207f73eedbfe554f84706a74cd9af893a6e6000a0923801d2bf5",
-          "sha1": "cd1ef292bbd40400cfd1b20e51f266b058b54227",
-          "md5": "9f5ec39ab06adf9f0f99a32f7862c1be"
+          "size": 11323823,
+          "sha512": "f3a856a443ac9a4ca9c412fbfcf78686c78b46a7a318ac1eb943f287139ce2896e6e0df2eb81888952877576a95ede5b504f9c927e0cc2e49b1da303b1dba630",
+          "sha256": "28a4104b3dc6e2e9a14d9883620bf29dc0978da6a0eeb68b930dcd2f0d2a7e77",
+          "sha1": "5fdd3dde446bdb36688f4118ae23cc27a5c8962d",
+          "md5": "0320dcff98cab165e3716534a90e4697"
         }
       ]
     },
@@ -92,11 +92,11 @@
         {
           "name": "media3-decoder-ffmpeg-1.11.0.aar",
           "url": "media3-decoder-ffmpeg-1.11.0.aar",
-          "size": 11323629,
-          "sha512": "2e45008d400ee8e6f1b97829e27547ae8b82ae6c30db56b8c0ad49013af270381f3e591a8be10fc3acd5f7d2658cae64af0b8e556781f3e28c3b34ad1d700203",
-          "sha256": "a7751d91a0b0207f73eedbfe554f84706a74cd9af893a6e6000a0923801d2bf5",
-          "sha1": "cd1ef292bbd40400cfd1b20e51f266b058b54227",
-          "md5": "9f5ec39ab06adf9f0f99a32f7862c1be"
+          "size": 11323823,
+          "sha512": "f3a856a443ac9a4ca9c412fbfcf78686c78b46a7a318ac1eb943f287139ce2896e6e0df2eb81888952877576a95ede5b504f9c927e0cc2e49b1da303b1dba630",
+          "sha256": "28a4104b3dc6e2e9a14d9883620bf29dc0978da6a0eeb68b930dcd2f0d2a7e77",
+          "sha1": "5fdd3dde446bdb36688f4118ae23cc27a5c8962d",
+          "md5": "0320dcff98cab165e3716534a90e4697"
         }
       ]
     },
@@ -112,11 +112,11 @@
         {
           "name": "media3-decoder-ffmpeg-1.11.0-sources.jar",
           "url": "media3-decoder-ffmpeg-1.11.0-sources.jar",
-          "size": 17651,
-          "sha512": "c98e1dcb6ad067c542f4656a6d09ecbba7d96c118c8555c586ef571793c700d5e278a067507cd7493e6f0995242e5ec87b841da6e4203f00e5ca5c5601be3955",
-          "sha256": "b672bcf660f0cc9a5508e7e445e156577379ea74005e36af8ccb0259bf3cee7c",
-          "sha1": "565037a2130b2c06dc8499865ac990ebadb1315b",
-          "md5": "de2a3b00d7aea3be513e33712d7adee2"
+          "size": 17808,
+          "sha512": "dd13c11aa6c6e81e4257a8af5f314550b2cb51b883f60672caf3d18401d50200c3399f37a505c777cfb716e1fc140be6850c957237d6d35ccb3837af3ca542d5",
+          "sha256": "397010f80713f52644733ec24476dc02e3d0b5f44445055a9e8c8031171b01c7",
+          "sha1": "2b51c8751c5c65ee15c6053568f664422452f891",
+          "md5": "3e9b1039ca10f3077148c263f4608811"
         }
       ]
     }
