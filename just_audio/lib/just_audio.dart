@@ -4480,8 +4480,10 @@ class AndroidAudioOutput {
   static Future<void> setPreferredDevice(int? deviceId) =>
       _pluginPlatform.setPreferredAudioOutputDevice(deviceId);
 
-  static Future<void> setBitPerfectEnabled(bool enabled) =>
-      _pluginPlatform.setBitPerfectEnabled(enabled);
+  static Future<void> setBitPerfectEnabled(bool enabled,
+          {required List<String> allowedDevices}) =>
+      _pluginPlatform.setBitPerfectEnabled(enabled,
+          allowedDevices: allowedDevices);
 
   static Future<void> setUsbDirectEnabled(bool enabled) =>
       _pluginPlatform.setUsbDirectEnabled(enabled);

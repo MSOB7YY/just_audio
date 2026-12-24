@@ -48,6 +48,7 @@ final class AudioOutputManager {
   private static final String REASON_UNSUPPORTED_ANDROID = "unsupported_android";
   private static final String REASON_NO_DEVICE = "no_device";
   private static final String REASON_UNSUPPORTED_FORMAT = "unsupported_format";
+  private static final String REASON_NOT_ALLOWED = "not_allowed";
 
   private static final int USB_DIRECT_DEVICE_ID = -1;
   private static final int MAX_MIXER_SAMPLE_RATE = 192_000;
@@ -77,6 +78,7 @@ final class AudioOutputManager {
   @Nullable private BinaryMessenger attachedMessenger;
   @Nullable private BetterEventChannel eventChannel;
   private volatile boolean bitPerfectEnabled;
+  private volatile Set<String> bitPerfectAllowedDevices = Collections.emptySet();
   @Nullable private volatile AudioDeviceInfo preferredDevice;
 
   private final Map<Integer, DeviceMixerFormats> mixerFormatsCache = new HashMap<>();
@@ -201,8 +203,14 @@ final class AudioOutputManager {
     broadcast(true);
   }
 
-  void setBitPerfectEnabled(boolean enabled) {
-    if (enabled == bitPerfectEnabled) return;
+  /// [allowedDevices] are the names of the outputs that may ignore the volume, see [#isBitPerfectAllowed].
+  void setBitPerfectEnabled(boolean enabled, Set<String> allowedDevices) {
+    final boolean didAllowedChange = !allowedDevices.equals(bitPerfectAllowedDevices);
+    bitPerfectAllowedDevices = allowedDevices;
+    if (enabled == bitPerfectEnabled) {
+      if (enabled && didAllowedChange) onAllowedDevicesChanged();
+      return;
+    }
     bitPerfectEnabled = enabled;
     synchronized (this) {
       if (!enabled) clearAppliedMixerAttributes();
@@ -212,6 +220,26 @@ final class AudioOutputManager {
       player.rebuildForAudioOutput();
     }
     broadcast(true);
+  }
+
+  private void onAllowedDevicesChanged() {
+    synchronized (this) {
+      refreshIdleStatusLocked();
+    }
+    reloadPlayers();
+    broadcast(false);
+  }
+
+  /// android leaves the volume of its bit-perfect mixer to the phone's audio driver and doesn't check the result, a dac the driver
+  /// can't turn down plays at full volume. there is no way to know beforehand, so the user allows each one.
+  private boolean isBitPerfectAllowed(AudioDeviceInfo device) {
+    @Nullable final CharSequence productName = device.getProductName();
+    return productName != null && bitPerfectAllowedDevices.contains(productName.toString());
+  }
+
+  /// untouched samples play at full volume on a dac without a volume of its own.
+  private boolean isBitPerfectAllowed(UsbAudioDevice device) {
+    return device.hasHardwareVolume() || bitPerfectAllowedDevices.contains(device.name);
   }
 
   List<Map<String, Object>> getOutputDevices() {
@@ -288,12 +316,15 @@ final class AudioOutputManager {
   int getBitPerfectPcmEncoding(Format format) {
     if (!bitPerfectEnabled) return C.ENCODING_INVALID;
     @Nullable final UsbAudioDevice usbDevice = usbDirect.getDevice();
-    if (usbDevice != null) return usbDevice.getLosslessEncoding(format.pcmEncoding, format.sampleRate, format.channelCount);
+    if (usbDevice != null) {
+      if (!isBitPerfectAllowed(usbDevice)) return C.ENCODING_INVALID;
+      return usbDevice.getLosslessEncoding(format.pcmEncoding, format.sampleRate, format.channelCount);
+    }
     if (Build.VERSION.SDK_INT < 34) return C.ENCODING_INVALID;
     @Nullable final AudioDeviceInfo device = getTargetDevice();
     if (device == null) return C.ENCODING_INVALID;
     final List<MixerFormat> formats = getMixerFormats(device).bitPerfect;
-    if (formats.isEmpty()) return C.ENCODING_INVALID;
+    if (formats.isEmpty() || !isBitPerfectAllowed(device)) return C.ENCODING_INVALID;
     final int channelMask = Util.getAudioTrackChannelConfig(format.channelCount);
     for (int encoding : losslessEncodingsFor(format.pcmEncoding)) {
       if (findFormat(formats, encoding, format.sampleRate, channelMask) != null) return encoding;
@@ -318,6 +349,8 @@ final class AudioOutputManager {
         status = statusOf(REASON_DISABLED, null, 0, 0);
       } else if (output.isLossless()) {
         status = statusOf(REASON_ACTIVE, USB_DIRECT_DEVICE_ID, device.name, config.sampleRate, bitDepth);
+      } else if (!isBitPerfectAllowed(device)) {
+        status = statusOf(REASON_NOT_ALLOWED, USB_DIRECT_DEVICE_ID, device.name, 0, 0);
       } else {
         status = statusOf(REASON_UNSUPPORTED_FORMAT, USB_DIRECT_DEVICE_ID, device.name, 0, 0);
       }
@@ -368,6 +401,11 @@ final class AudioOutputManager {
       Log.i(TAG, "no mixer formats on " + describeDevice(device));
       return null;
     }
+    if (!formats.bitPerfect.isEmpty() && !isBitPerfectAllowed(device)) {
+      clearAppliedMixerAttributes();
+      status = statusOf(REASON_NOT_ALLOWED, device, 0, 0);
+      return null;
+    }
     @Nullable final MixerFormat bitPerfectMatch = isIntegerPcm(config.encoding)
         ? findFormat(formats.bitPerfect, config.encoding, config.sampleRate, config.channelMask)
         : null;
@@ -410,7 +448,10 @@ final class AudioOutputManager {
     }
     @Nullable final UsbAudioDevice usbDevice = usbDirect.getDevice();
     if (usbDevice != null) {
-      if (!usbDevice.hasOpenStreams()) {
+      final boolean wasNotAllowed = REASON_NOT_ALLOWED.equals(status.get("reason"));
+      if (!isBitPerfectAllowed(usbDevice)) {
+        status = statusOf(REASON_NOT_ALLOWED, USB_DIRECT_DEVICE_ID, usbDevice.name, 0, 0);
+      } else if (!usbDevice.hasOpenStreams() || wasNotAllowed) {
         final int maxSampleRate = usbDevice.getMaxSampleRate();
         final int maxBitDepth = usbDevice.getMaxBitDepth();
         status = statusOf(REASON_READY, USB_DIRECT_DEVICE_ID, usbDevice.name, maxSampleRate, maxBitDepth);
@@ -430,6 +471,10 @@ final class AudioOutputManager {
     if (appliedFormat != null && appliedDevice != null && appliedDevice.getId() == device.getId()) return;
     if (formats.bitPerfect.isEmpty()) {
       status = statusOf(REASON_NATIVE_RATE, device, 0, 0);
+      return;
+    }
+    if (!isBitPerfectAllowed(device)) {
+      status = statusOf(REASON_NOT_ALLOWED, device, 0, 0);
       return;
     }
     int maxSampleRate = 0;

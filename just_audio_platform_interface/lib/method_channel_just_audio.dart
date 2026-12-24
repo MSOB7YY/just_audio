@@ -50,9 +50,13 @@ class MethodChannelJustAudio extends JustAudioPlatform {
   }
 
   @override
-  Future<void> setBitPerfectEnabled(bool enabled) {
-    return _mainChannel.invokeMethod<void>(
-        'setBitPerfectEnabled', <dynamic, dynamic>{'enabled': enabled});
+  Future<void> setBitPerfectEnabled(bool enabled,
+      {required List<String> allowedDevices}) {
+    return _mainChannel
+        .invokeMethod<void>('setBitPerfectEnabled', <dynamic, dynamic>{
+      'enabled': enabled,
+      'allowedDevices': allowedDevices,
+    });
   }
 
   @override

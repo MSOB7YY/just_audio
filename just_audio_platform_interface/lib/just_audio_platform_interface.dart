@@ -73,7 +73,10 @@ abstract class JustAudioPlatform extends PlatformInterface {
   }
 
   /// Sends unprocessed PCM to bit-perfect capable devices, bypassing all audio processing.
-  Future<void> setBitPerfectEnabled(bool enabled) {
+  /// Devices that may ignore the volume (all on Android's bit-perfect mixer, DACs without their own volume on USB direct)
+  /// only play bit-perfect when their name is in [allowedDevices], others report [BitPerfectReasonMessage.notAllowed].
+  Future<void> setBitPerfectEnabled(bool enabled,
+      {required List<String> allowedDevices}) {
     throw UnimplementedError(
         'setBitPerfectEnabled() has not been implemented.');
   }
@@ -1985,7 +1988,10 @@ enum BitPerfectReasonMessage {
   disabled,
   unsupportedAndroid,
   noDevice,
-  unsupportedFormat;
+  unsupportedFormat,
+
+  /// the output can play untouched but may ignore the volume, and isn't one of the allowed devices.
+  notAllowed;
 
   static BitPerfectReasonMessage fromName(String name) => switch (name) {
         'active' => active,
@@ -1994,6 +2000,7 @@ enum BitPerfectReasonMessage {
         'unsupported_android' => unsupportedAndroid,
         'no_device' => noDevice,
         'unsupported_format' => unsupportedFormat,
+        'not_allowed' => notAllowed,
         _ => disabled,
       };
 }

@@ -65,7 +65,7 @@ final class UsbDirectAudioOutput implements AudioOutput {
     @Nullable final UsbAudioStream stream = UsbAudioStream.create(fileDescriptor, format, device.isHighSpeed, config.sampleRate, isFloat, channels,
         bytesPerSample);
     if (stream == null) {
-      device.releaseStream(null);
+      device.releaseStream();
       return null;
     }
     return new UsbDirectAudioOutput(manager, device, stream, format, config, isFloat);
@@ -121,8 +121,9 @@ final class UsbDirectAudioOutput implements AudioOutput {
   @Override
   public void release() {
     Log.i(TAG, "released by " + describeCaller());
+    device.stopFollowingVolume(stream);
     stream.release();
-    device.releaseStream(stream);
+    device.releaseStream();
     for (Listener listener : listeners) listener.onReleased();
   }
 

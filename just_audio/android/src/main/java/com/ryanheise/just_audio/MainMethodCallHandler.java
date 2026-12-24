@@ -14,6 +14,7 @@ import io.flutter.view.TextureRegistry;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
@@ -124,7 +125,9 @@ public class MainMethodCallHandler implements MethodCallHandler {
         break;
       }
       case "setBitPerfectEnabled": {
-        outputManager().setBitPerfectEnabled(Boolean.TRUE.equals(call.argument("enabled")));
+        final boolean enabled = Boolean.TRUE.equals(call.argument("enabled"));
+        final List<String> allowedDevices = call.argument("allowedDevices");
+        outputManager().setBitPerfectEnabled(enabled, new HashSet<>(allowedDevices));
         result.success(null);
         break;
       }

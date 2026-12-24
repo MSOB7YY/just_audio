@@ -247,6 +247,11 @@ final class UsbAudioDevice {
     }
   }
 
+  /// before [stream] is released, a volume key press on the main thread would reach freed native memory otherwise.
+  synchronized void stopFollowingVolume(UsbAudioStream stream) {
+    softwareGainStreams.remove(stream);
+  }
+
   /// android's media volume, linear, so the dac follows the volume keys like any other output.
   synchronized void setSystemGain(float gain) {
     if (gain == systemGain) return;
@@ -303,8 +308,7 @@ final class UsbAudioDevice {
     return openStreams > 0;
   }
 
-  synchronized void releaseStream(@Nullable UsbAudioStream stream) {
-    if (stream != null) softwareGainStreams.remove(stream);
+  synchronized void releaseStream() {
     openStreams--;
     if (isClosing && openStreams == 0) closeNow();
   }
