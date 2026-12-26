@@ -83,6 +83,7 @@ import io.flutter.plugin.common.MethodChannel.Result;
 import io.flutter.view.TextureRegistry;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -143,24 +144,27 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
   private static final long VIDEO_EARLY_RELEASE_US = 1_000;
 
   // -- vendor lossless decoders can label 24-bit output as float (static noise), platform and extension decoders are exact.
+  // -- they aren't always flagged as vendor, so android's own are matched by name.
   private static final MediaCodecSelector NO_VENDOR_LOSSLESS_CODEC_SELECTOR = (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
-    List<MediaCodecInfo> infos = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
-    if (!isLosslessAudio(mimeType)) return infos;
-    List<MediaCodecInfo> platformInfos = new ArrayList<>(infos.size());
-    for (MediaCodecInfo info : infos) if (!info.vendor) platformInfos.add(info);
-    return platformInfos;
-  };
-
-  private static boolean isLosslessAudio(String mimeType) {
     switch (mimeType) {
-      case MimeTypes.AUDIO_FLAC:
+      // -- android has no decoder of its own for these, FFmpeg plays them.
       case MimeTypes.AUDIO_ALAC:
       case MimeTypes.AUDIO_APE:
       case MimeTypes.AUDIO_WAVPACK:
-        return true;
+        return Collections.emptyList();
       default:
-        return false;
+        break;
     }
+    List<MediaCodecInfo> infos = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+    if (!MimeTypes.AUDIO_FLAC.equals(mimeType)) return infos;
+    List<MediaCodecInfo> platformInfos = new ArrayList<>(infos.size());
+    for (MediaCodecInfo info : infos) if (isPlatformDecoder(info)) platformInfos.add(info);
+    return platformInfos;
+  };
+
+  private static boolean isPlatformDecoder(MediaCodecInfo info) {
+    if (info.vendor) return false;
+    return info.name.startsWith("c2.android.") || info.name.startsWith("OMX.google.");
   }
 
   // -- the SW tier puts software codecs first, hardware ones can hang without ever reporting an error.
@@ -1534,13 +1538,16 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
   }
 
   private final AnalyticsListener signalPathListener = new AnalyticsListener() {
+    @Nullable private String decoderName;
+
     @Override
     public void onAudioInputFormatChanged(EventTime eventTime, Format format, @Nullable DecoderReuseEvaluation decoderReuseEvaluation) {
-      outputManager.onSourceFormat(format);
+      outputManager.onSourceFormat(format, decoderName);
     }
 
     @Override
     public void onAudioDecoderInitialized(EventTime eventTime, String decoderName, long initializedTimestampMs, long initializationDurationMs) {
+      this.decoderName = decoderName;
       outputManager.onDecoderInitialized(decoderName);
     }
   };

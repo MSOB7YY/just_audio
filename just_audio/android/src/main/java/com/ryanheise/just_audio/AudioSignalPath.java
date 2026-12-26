@@ -4,6 +4,7 @@ package com.ryanheise.just_audio;
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -41,8 +42,10 @@ final class AudioSignalPath {
   private int mixerSampleRate;
 
   /// pcm sources have no decoder, the previous track's must not linger.
-  synchronized void setSource(Format format) {
-    decoderName = null;
+  /// [decoderName] is the last one its player opened, a reused decoder isn't reported again.
+  synchronized void setSource(Format format, @Nullable String decoderName) {
+    final boolean isPcm = MimeTypes.AUDIO_RAW.equals(format.sampleMimeType);
+    this.decoderName = isPcm ? null : decoderName;
     sourceMime = format.sampleMimeType;
     sourceSampleRate = format.sampleRate;
     sourceChannels = format.channelCount;

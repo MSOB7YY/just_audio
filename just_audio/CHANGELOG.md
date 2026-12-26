@@ -1,3 +1,8 @@
+## 0.12.35
+
+* Fix static noise in ALAC files on some Android devices.
+* Fix the decoder missing from the audio signal path on Android.
+
 ## 0.9.35
 
 * Fix nullable completer argument type (@srawlins).

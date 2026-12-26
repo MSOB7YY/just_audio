@@ -297,8 +297,8 @@ final class AudioOutputManager {
     return state;
   }
 
-  void onSourceFormat(Format format) {
-    signalPath.setSource(format);
+  void onSourceFormat(Format format, @Nullable String decoderName) {
+    signalPath.setSource(format, decoderName);
     broadcast(false);
   }
 
